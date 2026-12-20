@@ -1,0 +1,63 @@
+name: Release
+
+# Ручной запуск: Actions → Release → Run workflow → указать тег (например v1.0.1).
+# Версия берётся из package.json; тег должен ей соответствовать (v + version).
+# Собирает портативный For4erLauncher.exe, генерирует update.json/SHA256SUMS.txt
+# и публикует (или обновляет) GitHub Release, откуда лаунчеры обновляются сами.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Тег релиза (vX.Y.Z), например v1.0.0'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build portable exe
+        run: npm run dist
+
+      - name: Generate update manifest
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: node scripts/generate-update-manifest.cjs
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          $version = node -p "require('./package.json').version"
+          $notesFile = "docs/release-notes/$env:TAG.md"
+          if (-not (Test-Path $notesFile)) {
+            $notesFile = "release/RELEASE_NOTES.md"
+            "For4er Launcher $version" | Set-Content -Path $notesFile -Encoding utf8
+          }
+          $assets = @("release/For4erLauncher.exe", "release/update.json", "release/SHA256SUMS.txt")
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG @assets --clobber
+            gh release edit $env:TAG --title "For4er Launcher $version" --notes-file $notesFile --latest
+          } else {
+            gh release create $env:TAG @assets --target $env:GITHUB_SHA --title "For4er Launcher $version" --notes-file $notesFile --latest
+          }

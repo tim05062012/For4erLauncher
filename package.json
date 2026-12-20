@@ -1,0 +1,81 @@
+{
+  "name": "for4er-launcher",
+  "productName": "For4er Launcher",
+  "version": "1.0.0",
+  "description": "Простой лаунчер Minecraft в чёрно-фиолетовом стиле",
+  "main": "src/main/index.js",
+  "bin": {
+    "for4er-mcp": "src/mcp/server.cjs"
+  },
+  "author": "For4er",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tim05062012/For4erLauncher.git"
+  },
+  "homepage": "https://github.com/tim05062012/For4erLauncher",
+  "bugs": {
+    "url": "https://github.com/tim05062012/For4erLauncher/issues"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dev": "vite build --watch --config vite.config.mjs",
+    "build": "vite build --config vite.config.mjs",
+    "icon": "electron scripts/make-icon.cjs",
+    "mcp": "node src/mcp/server.cjs",
+    "test:core": "node scripts/core-cli.cjs",
+    "test:updater": "node scripts/test-updater.cjs",
+    "test:mcp": "node scripts/test-mcp.mjs",
+    "publish:release": "node scripts/publish-release.cjs",
+    "pack": "npm run build && electron-builder --win --dir",
+    "dist": "npm run build && electron-builder --win portable"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "adm-zip": "^0.5.16",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource/inter": "^5.1.0",
+    "@fontsource/unbounded": "^5.1.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "electron": "^38.0.0",
+    "electron-builder": "^26.0.0",
+    "lucide-react": "^0.460.0",
+    "playwright-core": "^1.50.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.0",
+    "vite": "^7.0.0"
+  },
+  "build": {
+    "appId": "com.for4er.launcher",
+    "productName": "For4er Launcher",
+    "electronDist": "node_modules/electron/dist",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "dist/renderer/**/*",
+      "src/main/**/*",
+      "src/preload/**/*",
+      "resources/icon.png",
+      "resources/icon.ico",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "resources/icon.ico",
+      "target": [
+        "dir"
+      ]
+    },
+    "portable": {
+      "artifactName": "For4erLauncher.exe"
+    }
+  }
+}
