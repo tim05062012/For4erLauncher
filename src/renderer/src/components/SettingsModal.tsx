@@ -13,7 +13,7 @@ import {
   SlidersHorizontal,
   TriangleAlert,
 } from 'lucide-react';
-import type { AppInfo, Settings, UpdateState } from '../types';
+import type { AppInfo, PathsInfo, Settings, TaskState, UpdateState } from '../types';
 import { call, errMessage } from '../api';
 import { formatBytes, formatGb } from '../format';
 import { Modal, Notice, ProgressBar, Spinner } from './ui';
@@ -21,9 +21,11 @@ import { Modal, Notice, ProgressBar, Spinner } from './ui';
 interface Props {
   settings: Settings;
   appInfo: AppInfo | null;
+  paths: PathsInfo | null;
+  task: TaskState;
   update: UpdateState | null;
   onClose: () => void;
-  onSave: (patch: Partial<Settings>) => Promise<void>;
+  onSave: (patch: Partial<Settings> & { migrate?: boolean }) => Promise<void>;
   onOpenExternal: (url: string) => void;
   onOpenFolder: () => void;
   onCheckUpdates: () => Promise<UpdateState | null>;
@@ -34,9 +36,18 @@ interface Props {
 const MEM_PRESETS = [2048, 4096, 6144, 8192];
 const BUSY_UPDATE = ['downloading', 'ready', 'restarting'];
 
+const normFsPath = (p: string) =>
+  String(p || '')
+    .trim()
+    .replace(/\//g, '\\')
+    .replace(/\\+$/g, '')
+    .toLowerCase();
+
 export function SettingsModal({
   settings,
   appInfo,
+  paths,
+  task,
   update,
   onClose,
   onSave,
@@ -57,9 +68,17 @@ export function SettingsModal({
   const [browsing, setBrowsing] = useState(false);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState('');
+  const [mcDir, setMcDir] = useState(settings.minecraftDir || '');
+  const [migrateFiles, setMigrateFiles] = useState(true);
+  const [browsingMc, setBrowsingMc] = useState(false);
+  const [mcError, setMcError] = useState('');
 
   const updateBusy = Boolean(update && BUSY_UPDATE.includes(update.status));
   const isAvailable = Boolean(update && update.available && (update.status === 'available' || update.status === 'error'));
+  const migrating = Boolean(task && task.active && task.channel === 'migrate');
+  const currentMcDir = paths?.mcDir || '';
+  const nextMcDir = mcDir.trim() || paths?.defaultMcDir || '';
+  const mcDirChanged = Boolean(paths && normFsPath(nextMcDir) !== normFsPath(currentMcDir));
 
   const browse = async () => {
     if (browsing) return;
@@ -75,20 +94,49 @@ export function SettingsModal({
   };
 
   const save = async () => {
-    if (saving) return;
+    if (saving || migrating) return;
     setSaving(true);
     setError('');
     try {
-      await onSave({
+      const patch: Partial<Settings> & { migrate?: boolean } = {
         memoryMb: memory,
         javaPath: javaPath.trim(),
         curseforgeApiKey: cfKey.trim(),
         msaClientId: clientId.trim(),
         autoUpdate,
-      });
+        minecraftDir: mcDir.trim(),
+      };
+      if (mcDirChanged) patch.migrate = migrateFiles;
+      await onSave(patch);
     } catch (e) {
-      setError(errMessage(e));
+      const msg = errMessage(e);
+      setError(msg);
+      // ошибки сохранения настроек чаще всего связаны с папкой Minecraft — показываем их рядом с ней
+      setMcError(msg);
       setSaving(false);
+    }
+  };
+
+  const browseMc = async () => {
+    if (browsingMc || migrating) return;
+    setBrowsingMc(true);
+    setMcError('');
+    try {
+      const p = await call<string | null>('browseMinecraftFolder');
+      if (p) setMcDir(p);
+    } catch (e) {
+      setMcError(errMessage(e));
+    } finally {
+      setBrowsingMc(false);
+    }
+  };
+
+  const openMc = async () => {
+    setMcError('');
+    try {
+      await call('openMcFolder');
+    } catch (e) {
+      setMcError(errMessage(e));
     }
   };
 
@@ -278,6 +326,84 @@ export function SettingsModal({
           </div>
         </section>
 
+        <section className="settings-section settings-section--mcdir">
+          <div className="settings-section-head">
+            <FolderOpen size={16} />
+            <span>Папка Minecraft</span>
+            <div className="spacer" />
+            <button type="button" className="link-btn link-btn--xs" onClick={openMc} disabled={migrating}>
+              <FolderOpen size={12} /> Открыть текущую
+            </button>
+          </div>
+          <div className="input-row">
+            <input
+              className="input"
+              aria-label="Папка Minecraft"
+              placeholder={paths?.defaultMcDir ? `По умолчанию: ${paths.defaultMcDir}` : 'По умолчанию'}
+              value={mcDir}
+              onChange={(e) => {
+                setMcDir(e.target.value);
+                if (mcError) setMcError('');
+                if (error) setError('');
+              }}
+              disabled={migrating}
+              spellCheck={false}
+            />
+            <button type="button" className="btn btn-secondary" onClick={browseMc} disabled={browsingMc || migrating}>
+              {browsingMc ? <Spinner size={15} /> : <FolderOpen size={15} />}
+              Обзор…
+            </button>
+            {mcDir && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMcDir('')} disabled={migrating}>
+                Сбросить
+              </button>
+            )}
+          </div>
+          <div className="field-hint">
+            Сюда складываются общие файлы Minecraft (<code>libraries</code>, <code>assets</code>, <code>versions</code>,{' '}
+            <code>runtimes</code>) и папка <code>instances</code> с версиями. Можно указать существующую папку{' '}
+            <code>.minecraft</code> — совместимые файлы будут использованы повторно. Сейчас:{' '}
+            <span className="settings-path-inline" title={currentMcDir}>
+              {currentMcDir || '…'}
+            </span>
+          </div>
+          {mcDirChanged && !migrating && (
+            <label className="settings-check">
+              <input
+                type="checkbox"
+                checked={migrateFiles}
+                onChange={(e) => setMigrateFiles(e.target.checked)}
+              />
+              <span>Перенести существующие файлы и версии в новую папку</span>
+            </label>
+          )}
+          {mcDirChanged && !migrateFiles && !migrating && (
+            <div className="field-hint">
+              Файлы останутся на старом месте. В новой папке нужные libraries, assets и versions будут скачаны заново
+              при первом запуске.
+            </div>
+          )}
+          {mcError && (
+            <Notice kind="error" className="notice--tight">
+              {mcError}
+            </Notice>
+          )}
+          {migrating && task && (
+            <div className="settings-migrate">
+              <div className="settings-update-line">
+                <Spinner size={15} />
+                <span>
+                  {task.detail || 'Переносим файлы…'}
+                  {task.bytesTotal > 0
+                    ? ` (${formatBytes(task.bytesDone)} из ${formatBytes(task.bytesTotal)})`
+                    : ''}
+                </span>
+              </div>
+              <ProgressBar task={task} thin />
+            </div>
+          )}
+        </section>
+
         <section className="settings-section">
           <div className="settings-section-head">
             <KeyRound size={16} />
@@ -389,9 +515,9 @@ export function SettingsModal({
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>
             Отмена
           </button>
-          <button type="button" className="btn btn-primary" onClick={save} disabled={saving}>
-            {saving ? <Spinner size={16} /> : <Save size={16} />}
-            {saving ? 'Сохраняем…' : 'Сохранить'}
+          <button type="button" className="btn btn-primary" onClick={save} disabled={saving || migrating}>
+            {saving || migrating ? <Spinner size={16} /> : <Save size={16} />}
+            {migrating ? 'Переносим файлы…' : saving ? 'Сохраняем…' : 'Сохранить'}
           </button>
         </div>
       </div>

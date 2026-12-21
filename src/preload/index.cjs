@@ -19,6 +19,8 @@ const CALLS = {
   getState: 'config:get',
   updateSettings: 'settings:update',
   browseJava: 'settings:browseJava',
+  browseMinecraftFolder: 'settings:browseMinecraftFolder',
+  openMcFolder: 'path:openMcFolder',
 
   addOfflineAccount: 'accounts:addOffline',
   removeAccount: 'accounts:remove',

@@ -17,6 +17,26 @@ export interface Settings {
   msaClientId: string;
   showConsole: boolean;
   autoUpdate: boolean;
+  minecraftDir: string;
+}
+
+export interface PathsInfo {
+  dataDir: string;
+  mcDir: string;
+  instancesDir: string;
+  defaultMcDir: string;
+  defaultInstancesDir: string;
+  customRoot: string;
+  isCustom: boolean;
+}
+
+export interface MigrationInfo {
+  movedItems?: string[];
+  movedCount?: number;
+  skippedExisting?: string[];
+  warnings?: string[];
+  bytes?: number;
+  totalBytes?: number;
 }
 
 export interface UpdateProgress {
@@ -77,6 +97,7 @@ export interface Snapshot {
   selectedAccountId: string | null;
   selectedInstanceId: string | null;
   game: GameState;
+  paths?: PathsInfo;
 }
 
 export interface AppInfo {

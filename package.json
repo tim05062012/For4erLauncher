@@ -1,7 +1,7 @@
 {
   "name": "for4er-launcher",
   "productName": "For4er Launcher",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Простой лаунчер Minecraft в чёрно-фиолетовом стиле",
   "main": "src/main/index.js",
   "bin": {
@@ -27,6 +27,7 @@
     "test:core": "node scripts/core-cli.cjs",
     "test:updater": "node scripts/test-updater.cjs",
     "test:mcp": "node scripts/test-mcp.mjs",
+    "test:mcdir": "node scripts/test-minecraft-dir.cjs",
     "publish:release": "node scripts/publish-release.cjs",
     "pack": "npm run build && electron-builder --win --dir",
     "dist": "npm run build && electron-builder --win portable"

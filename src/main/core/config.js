@@ -17,6 +17,7 @@ function defaults() {
       msaClientId: '',
       showConsole: false,
       autoUpdate: true,
+      minecraftDir: '',
     },
   };
 }
@@ -71,6 +72,7 @@ class ConfigStore {
       if (patch.msaClientId !== undefined) s.msaClientId = String(patch.msaClientId || '').trim();
       if (patch.showConsole !== undefined) s.showConsole = Boolean(patch.showConsole);
       if (patch.autoUpdate !== undefined) s.autoUpdate = Boolean(patch.autoUpdate);
+      if (patch.minecraftDir !== undefined) s.minecraftDir = String(patch.minecraftDir || '').trim();
     }
     this.save();
     return s;

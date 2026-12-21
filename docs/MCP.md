@@ -147,5 +147,6 @@ node scripts\test-mcp.mjs
 
 - `src/mcp/server.cjs` — точка входа (`#!/usr/bin/env node`), регистрация инструментов, менеджер фоновых задач.
 - Использует то же ядро `src/main/core/` (`createCore`), что и Electron-лаунчер, без зависимости от Electron.
+- Берёт ту же папку данных и настройку «Папка Minecraft» (`settings.minecraftDir` в `config.json`), что и лаунчер.
 - Пакет `@modelcontextprotocol/sdk` + `zod`; в репозитории сервер можно запустить через `npm run mcp` или
   `node src/mcp/server.cjs`, а после `npm link` — как команду `for4er-mcp`.

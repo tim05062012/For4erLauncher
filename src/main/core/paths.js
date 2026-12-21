@@ -6,8 +6,29 @@ class Paths {
   constructor(dataDir) {
     this.dataDir = dataDir;
     this.configFile = path.join(dataDir, 'config.json');
-    this.instancesDir = path.join(dataDir, 'instances');
-    this.mcDir = path.join(dataDir, 'mc');
+    this.defaultMcDir = path.join(dataDir, 'mc');
+    this.defaultInstancesDir = path.join(dataDir, 'instances');
+    this.cacheDir = path.join(dataDir, 'cache');
+    this.avatarCacheDir = path.join(this.cacheDir, 'avatars');
+    this.installersDir = path.join(this.cacheDir, 'installers');
+    this.jreCacheDir = path.join(this.cacheDir, 'jre');
+    this.mavenCacheDir = path.join(this.cacheDir, 'maven');
+    this.logsDir = path.join(dataDir, 'logs');
+    this.customRoot = '';
+    this._applyRoot();
+  }
+
+  /** Пересчитывает пути общих файлов Minecraft и версий с учётом выбранной пользователем папки. */
+  _applyRoot() {
+    if (this.customRoot) {
+      // Своя папка Minecraft: libraries/assets/versions/runtimes лежат прямо в ней (как в .minecraft),
+      // версии лаунчера — в подпапке instances.
+      this.mcDir = this.customRoot;
+      this.instancesDir = path.join(this.customRoot, 'instances');
+    } else {
+      this.mcDir = this.defaultMcDir;
+      this.instancesDir = this.defaultInstancesDir;
+    }
     this.librariesDir = path.join(this.mcDir, 'libraries');
     this.assetsDir = path.join(this.mcDir, 'assets');
     this.assetIndexesDir = path.join(this.assetsDir, 'indexes');
@@ -16,12 +37,26 @@ class Paths {
     this.runtimesDir = path.join(this.mcDir, 'runtimes');
     this.manifestFile = path.join(this.mcDir, 'version_manifest_v2.json');
     this.launcherProfilesFile = path.join(this.mcDir, 'launcher_profiles.json');
-    this.cacheDir = path.join(dataDir, 'cache');
-    this.avatarCacheDir = path.join(this.cacheDir, 'avatars');
-    this.installersDir = path.join(this.cacheDir, 'installers');
-    this.jreCacheDir = path.join(this.cacheDir, 'jre');
-    this.mavenCacheDir = path.join(this.cacheDir, 'maven');
-    this.logsDir = path.join(dataDir, 'logs');
+  }
+
+  /**
+   * Устанавливает свою папку Minecraft. Пустая строка — папка по умолчанию (<dataDir>/mc + <dataDir>/instances).
+   * Значение, совпадающее с dataDir или defaultMcDir, трактуется как папка по умолчанию.
+   */
+  setMinecraftDir(customDir) {
+    let custom = customDir ? path.resolve(String(customDir)) : '';
+    if (custom) {
+      const low = custom.toLowerCase();
+      if (low === path.resolve(this.dataDir).toLowerCase() || low === path.resolve(this.defaultMcDir).toLowerCase()) {
+        custom = '';
+      }
+    }
+    this.customRoot = custom;
+    this._applyRoot();
+  }
+
+  get isCustomMinecraftDir() {
+    return Boolean(this.customRoot);
   }
 
   instanceDir(id) {

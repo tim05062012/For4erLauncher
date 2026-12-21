@@ -3,6 +3,7 @@
 const path = require('path');
 const fs = require('fs');
 const { ipcMain, shell, dialog, app, clipboard } = require('electron');
+const { changeMinecraftDir, normalizeCustomRoot, calcLocations } = require('./core/minecraft-dir');
 
 function sanitizeError(e) {
   const msg = e && e.message ? String(e.message) : String(e);
@@ -59,6 +60,16 @@ function registerIpc({ core, getWindow, updater = null }) {
     }
   }
 
+  const pathsInfo = () => ({
+    dataDir: core.paths.dataDir,
+    mcDir: core.paths.mcDir,
+    instancesDir: core.paths.instancesDir,
+    defaultMcDir: core.paths.defaultMcDir,
+    defaultInstancesDir: core.paths.defaultInstancesDir,
+    customRoot: core.paths.customRoot || '',
+    isCustom: Boolean(core.paths.isCustomMinecraftDir),
+  });
+
   const snapshot = () => {
     const cfg = core.config.get();
     return {
@@ -67,6 +78,7 @@ function registerIpc({ core, getWindow, updater = null }) {
       selectedAccountId: cfg.selectedAccountId,
       selectedInstanceId: cfg.selectedInstanceId,
       game: core.launcher.getState(),
+      paths: pathsInfo(),
     };
   };
 
@@ -121,13 +133,53 @@ function registerIpc({ core, getWindow, updater = null }) {
 
   handle('config:get', () => snapshot());
 
-  handle('settings:update', (patch) => {
-    const settings = core.config.updateSettings(patch || {});
+  handle('settings:update', async (patch) => {
+    patch = patch && typeof patch === 'object' ? { ...patch } : {};
+    let migration = null;
+    let dirChange = null;
+    if (Object.prototype.hasOwnProperty.call(patch, 'minecraftDir')) {
+      const rawDir = patch.minecraftDir;
+      const doMigrate = patch.migrate !== false;
+      delete patch.migrate;
+      const normalized = normalizeCustomRoot(core.paths, rawDir);
+      const next = calcLocations(core.paths, normalized);
+      const willChange =
+        path.resolve(next.mcDir).toLowerCase() !== path.resolve(core.paths.mcDir).toLowerCase() ||
+        path.resolve(next.instancesDir).toLowerCase() !== path.resolve(core.paths.instancesDir).toLowerCase();
+      if (willChange) {
+        dirChange = await runTask({ channel: 'migrate', title: 'Смена папки Minecraft' }, async (report) => {
+          return await changeMinecraftDir(core, { dir: rawDir, migrate: doMigrate, report });
+        });
+        migration = dirChange.migration;
+        patch.minecraftDir = dirChange.customRoot;
+      } else {
+        patch.minecraftDir = normalized;
+      }
+    }
+    const settings = core.config.updateSettings(patch);
     if (patch && patch.autoUpdate === true && updater) {
       // включили автообновление — сразу проверяем в фоне
       updater.check({ silent: true }).catch(() => {});
     }
-    return { settings: { ...settings }, ...snapshot() };
+    return { settings: { ...settings }, ...snapshot(), migration, dirChange };
+  });
+
+  handle('settings:browseMinecraftFolder', async () => {
+    const win = getWindow();
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Выберите папку Minecraft',
+      defaultPath: core.paths.mcDir,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (res.canceled || !res.filePaths[0]) return null;
+    return res.filePaths[0];
+  });
+
+  handle('path:openMcFolder', async () => {
+    fs.mkdirSync(core.paths.mcDir, { recursive: true });
+    const err = await shell.openPath(core.paths.mcDir);
+    if (err) throw new Error(err);
+    return true;
   });
 
   // ------------------------------------------------------------- обновления

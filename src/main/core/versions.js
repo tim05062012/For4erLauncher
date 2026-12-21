@@ -59,6 +59,14 @@ class VersionService {
     }
   }
 
+  /** Сбрасывает кэш манифеста и метаданных (например, после смены папки Minecraft). */
+  invalidate() {
+    this._manifest = null;
+    this._manifestAt = 0;
+    this._metaCache.clear();
+    this._manifestPromise = null;
+  }
+
   async listVersions(force = false) {
     const manifest = await this.getManifest(Boolean(force));
     return {

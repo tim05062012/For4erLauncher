@@ -18,6 +18,7 @@ function createCore({ dataDir, onAuthEvent, onGameState } = {}) {
   if (!dataDir) throw new Error('createCore: не указана папка данных');
   const paths = new Paths(dataDir);
   const config = new ConfigStore(paths.configFile);
+  paths.setMinecraftDir(config.get().settings.minecraftDir || '');
   const versions = new VersionService(paths, http);
   const loaders = new LoaderService(paths, http);
   const java = new JavaService(paths, http);

@@ -8,6 +8,8 @@ import type {
   AuthState,
   GameState,
   InstanceMeta,
+  MigrationInfo,
+  PathsInfo,
   Settings,
   Snapshot,
   TaskEvent,
@@ -47,6 +49,7 @@ const DEFAULT_SETTINGS: Settings = {
   msaClientId: '',
   showConsole: false,
   autoUpdate: true,
+  minecraftDir: '',
 };
 
 type ModalState =
@@ -79,6 +82,7 @@ export default function App() {
   const [update, setUpdate] = useState<UpdateState | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState<string | null>(null);
   const [instancesTick, setInstancesTick] = useState(0);
+  const [pathsInfo, setPathsInfo] = useState<PathsInfo | null>(null);
 
   const taskIdRef = useRef<string | null>(null);
   const toastSeq = useRef(0);
@@ -119,6 +123,7 @@ export default function App() {
     if (Array.isArray(snap.accounts)) setAccounts(snap.accounts);
     setSelectedAccountId(snap.selectedAccountId ?? null);
     if (snap.game) setGame(snap.game);
+    if (snap.paths) setPathsInfo(snap.paths);
     if (list) setInstances(list);
     if (snap.selectedInstanceId) setSelectedInstanceId(snap.selectedInstanceId);
   }, []);
@@ -415,11 +420,18 @@ export default function App() {
   };
 
   // ------------------------------------------------------------- настройки
-  const saveSettings = async (patch: Partial<Settings>) => {
-    const snap = await call<Snapshot>('updateSettings', patch);
-    applySnapshot(snap);
+  const saveSettings = async (patch: Partial<Settings> & { migrate?: boolean }) => {
+    const res = await call<Snapshot & { migration?: MigrationInfo | null }>('updateSettings', patch);
+    applySnapshot(res);
     setModal(null);
-    pushToast('Настройки сохранены', 'ok');
+    const mig = res.migration;
+    if (mig && mig.warnings && mig.warnings.length) {
+      pushToast(`Настройки сохранены, но не всё перенесено: ${mig.warnings[0]}`, 'info');
+    } else if (mig && mig.movedCount) {
+      pushToast('Папка Minecraft изменена, файлы и версии перенесены', 'ok');
+    } else {
+      pushToast('Настройки сохранены', 'ok');
+    }
   };
 
   const toggleConsole = () => {
@@ -605,6 +617,8 @@ export default function App() {
         <SettingsModal
           settings={settings}
           appInfo={appInfo}
+          paths={pathsInfo}
+          task={task}
           update={update}
           onClose={() => setModal(null)}
           onSave={saveSettings}
