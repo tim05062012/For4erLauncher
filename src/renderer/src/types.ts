@@ -1,5 +1,7 @@
 export type LoaderType = 'vanilla' | 'fabric' | 'quilt' | 'forge' | 'neoforge';
 export type ModSource = 'modrinth' | 'curseforge';
+export type ContentType = 'mod' | 'resourcepack' | 'shader' | 'world';
+export type ContentSort = 'relevance' | 'downloads' | 'updated' | 'newest';
 
 export interface AccountPublic {
   id: string;
@@ -18,6 +20,9 @@ export interface Settings {
   showConsole: boolean;
   autoUpdate: boolean;
   minecraftDir: string;
+  themeAccent: string;
+  themeAccent2: string;
+  themeBg: string;
 }
 
 export interface PathsInfo {
@@ -181,6 +186,7 @@ export type LoadersMap = Record<LoaderType, LoaderAvailability>;
 export interface ModSearchItem {
   id: string | number;
   source: ModSource;
+  contentType?: ContentType;
   title: string;
   author: string;
   description: string;
@@ -196,7 +202,10 @@ export interface ModSearchResult {
   total: number;
   offset: number;
   source: ModSource;
+  contentType?: ContentType;
   needKey?: boolean;
+  unsupported?: boolean;
+  note?: string;
 }
 
 export interface InstalledMod {
@@ -205,12 +214,35 @@ export interface InstalledMod {
   displayName: string;
   size: number;
   disabled: boolean;
+  kind?: 'file' | 'dir';
+  toggleable?: boolean;
+  contentType?: ContentType;
 }
 
 export interface ModInstallResult {
-  installed: { title: string; fileName: string; version?: string; projectId: string | number; source: ModSource }[];
+  installed: { title: string; fileName: string; version?: string; projectId: string | number; source: ModSource; contentType?: ContentType }[];
   warnings: string[];
   list: InstalledMod[];
+}
+
+export interface FilterCategory {
+  value: string;
+  label: string;
+}
+
+export interface FilterGroup {
+  header: string;
+  categories: FilterCategory[];
+}
+
+export interface ContentCategories {
+  source: ModSource;
+  contentType: ContentType;
+  groups: FilterGroup[];
+  multiple?: boolean;
+  needKey?: boolean;
+  unsupported?: boolean;
+  note?: string;
 }
 
 export interface Toast {

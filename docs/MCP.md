@@ -107,13 +107,14 @@ node scripts\test-mcp.mjs
 | `list_instances` | Все версии лаунчера: `instanceId`, название, версия Minecraft, загрузчик, установленные моды |
 | `list_minecraft_versions` | Версии Minecraft из официального манифеста Mojang (`type`: release/snapshot/all, `search`, `limit`, `refresh`) |
 | `list_loader_versions` | Доступные версии Fabric / Quilt / Forge / NeoForge для версии игры; без `loaderType` — сводка по всем |
-| `search_mods` | Поиск модов (Modrinth по умолчанию, CurseForge при наличии API-ключа) по `instanceId` или `mcVersion` + `loaderType` |
-| `assemble_modpack` | **Главный инструмент:** создать версию (загрузчик и его версия подбираются автоматически) и установить моды по `query` и/или `projectId`, с зависимостями |
+| `search_mods` | Поиск контента: моды (`contentType: "mod"`, по умолчанию), ресурспаки (`"resourcepack"`), шейдеры (`"shader"`), карты/миры (`"world"`, только CurseForge). Фильтры: `categories` (значения — из `list_content_categories`), сортировка `sort`: `relevance` / `downloads` / `newest` / `updated`. Источники: Modrinth (без ключа), CurseForge (по API-ключу) |
+| `list_content_categories` | Доступные категории для фильтров (`contentType`, `source`): у Modrinth — сгруппированные теги, у CurseForge — список id/названий |
+| `assemble_modpack` | **Главный инструмент:** создать версию (загрузчик и его версия подбираются автоматически) и установить контент по `query` и/или `projectId` с указанием `contentType` (`mod` по умолчанию, `resourcepack`, `shader`, `world`); моды ставятся с зависимостями, ресурспаки/шейдеры/карты можно ставить и на `vanilla` |
 | `create_version` | Создать пустую версию (ванильную или с загрузчиком) |
 | `get_job` | Статус, прогресс, лог и результат фоновых задач `assemble_modpack` / `create_version` |
-| `install_mod` / `install_mods` | Установить один или несколько модов в существующую версию (по `projectId` или `query`) |
-| `list_installed_mods` | Файлы модов в версии |
-| `remove_mod` / `toggle_mod` | Удалить мод / включить-выключить (`.disabled`) |
+| `install_mod` / `install_mods` | Установить один или несколько проектов в существующую версию (`projectId` или `query`, параметр `contentType`: `mod` / `resourcepack` / `shader` / `world`) |
+| `list_installed_mods` | Установленный контент версии (`contentType`, по умолчанию `mod`); для `world` перечисляет все миры в `saves` |
+| `remove_mod` / `toggle_mod` | Удалить контент / включить-выключить (`.disabled`); поддерживают `contentType` (миры не переключаются, только удаляются) |
 | `delete_instance` | Удалить версию со всеми файлами |
 | `launch_game` | Запустить версию (офлайн-аккаунт: выбранный, `accountName` или `MCP_Player`) |
 | `get_game_state`, `get_game_log` | Состояние процесса и последние строки `logs/latest.log` |
@@ -127,6 +128,11 @@ node scripts\test-mcp.mjs
 - **Моды.** Для `query` берётся первый результат поиска, уже отфильтрованный по версии игры и загрузчику.
   Обязательные зависимости ставятся автоматически. Если мод не найден — он попадает в `problems`, остальные
   моды продолжают устанавливаться.
+- **Типы контента.** `contentType` может быть `mod` (папка `mods`, нужна версия с загрузчиком),
+  `resourcepack` (`resourcepacks`), `shader` (`shaderpacks`) или `world` (карты: `.zip` распаковывается в `saves`,
+  только CurseForge). Ресурспаки, шейдеры и карты можно ставить и на ванильные версии.
+- **Фильтры поиска.** У Modrinth можно выбрать несколько категорий (например `["optimization","utility"]`),
+  у CurseForge — одну категорию (её числовой id). Актуальные значения категорий возвращает `list_content_categories`.
 - **CurseForge.** Нужен бесплатный API-ключ в настройках лаунчера; без него `search_mods` вернёт `needKey: true`.
   Modrinth работает без ключа.
 - **Аккаунты.** `launch_game` использует офлайн-аккаунты (лицензионные серверы всё равно требуют Microsoft-вход
@@ -138,6 +144,9 @@ node scripts\test-mcp.mjs
 ## Примеры запросов агенту
 
 - «Собери сборку Fabric для последней версии Minecraft с Sodium, Iris, Lithium и Fabric API и проверь, что она запускается.»
+- «Добавь в сборку `fabric-1-21-4` ресурспак Faithful 64x и шейдеры Complementary Shaders.»
+- «Найди самые скачиваемые моды категории optimization для Fabric 1.21.4 и собери из них оптимизированную сборку.»
+- «Сделай ванильную версию 1.21.4, поставь на неё Faithful и Complementary Shaders и запусти.»
 - «Какая сейчас последняя версия Minecraft? Сделай ванильную версию 1.20.1 и запусти её.»
 - «Сравни, какие версии Forge и NeoForge доступны для 1.21.4, и собери сборку на NeoForge с JEI.»
 - «Покажи установленные моды в версии `fabric-1-21-4`, выключи Lithium и запусти игру.»

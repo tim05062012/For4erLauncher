@@ -21,8 +21,16 @@ const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio
 const { z } = require('zod');
 const { createCore } = require('../main/core');
 const { readLogTail } = require('../main/core/launch');
+const { CONTENT_TYPES } = require('../main/core/mods');
 
 const VERSION = '1.0.0';
+const CONTENT_TYPE_IDS = ['mod', 'resourcepack', 'shader', 'world'];
+const CONTENT_LABELS = {
+  mod: 'моды',
+  resourcepack: 'ресурспаки',
+  shader: 'шейдеры',
+  world: 'карты (миры)',
+};
 const log = (...args) => {
   try {
     process.stderr.write(`[for4er-mcp] ${args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')}\n`);
@@ -65,7 +73,14 @@ const safe = (fn) => async (args, extra) => {
 };
 
 function instanceSummary(inst) {
-  const mods = core.mods.listInstalled(inst.id);
+  const lists = {};
+  for (const ct of CONTENT_TYPE_IDS) {
+    try {
+      lists[ct] = core.mods.listInstalled(inst.id, ct);
+    } catch {
+      lists[ct] = [];
+    }
+  }
   return {
     instanceId: inst.id,
     name: inst.name,
@@ -73,8 +88,17 @@ function instanceSummary(inst) {
     loaderType: inst.loader ? inst.loader.type : 'vanilla',
     loaderVersion: inst.loader ? inst.loader.version : '',
     createdAt: new Date(inst.createdAt || 0).toISOString(),
-    installedModsCount: mods.length,
-    installedMods: mods.map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled })),
+    installedModsCount: lists.mod.length,
+    installedMods: lists.mod.map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled })),
+    installedContent: {
+      mods: lists.mod.length,
+      resourcepacks: lists.resourcepack.length,
+      shaders: lists.shader.length,
+      worlds: lists.world.length,
+    },
+    installedResourcepacks: lists.resourcepack.map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled })),
+    installedShaders: lists.shader.map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled })),
+    installedWorlds: lists.world.map((m) => ({ fileName: m.fileName, name: m.displayName })),
   };
 }
 
@@ -229,93 +253,119 @@ async function doCreateVersion({ name, mcVersion, loaderType = 'vanilla', loader
 
 function normalizeModSpec(mod) {
   if (typeof mod === 'string' || typeof mod === 'number') {
-    return { source: 'modrinth', projectId: mod };
+    return { source: 'modrinth', projectId: mod, contentType: 'mod' };
   }
   if (mod && typeof mod === 'object') {
     const source = mod.source === 'curseforge' ? 'curseforge' : 'modrinth';
+    const contentType = CONTENT_TYPE_IDS.includes(mod.contentType) ? mod.contentType : 'mod';
     if (mod.projectId !== undefined && mod.projectId !== null && mod.projectId !== '') {
-      return { source, projectId: mod.projectId };
+      return { source, projectId: mod.projectId, contentType };
     }
-    if (mod.query) return { source, query: String(mod.query) };
+    if (mod.query) return { source, query: String(mod.query), contentType };
   }
   return null;
 }
 
 async function resolveModSpec(spec, mcVersion, loaderType, report) {
-  if (spec.projectId !== undefined) return { source: spec.source, projectId: spec.projectId, title: null };
+  const ct = spec.contentType || 'mod';
+  if (spec.projectId !== undefined) {
+    return { source: spec.source, projectId: spec.projectId, title: null, contentType: ct };
+  }
+  const ctLabel = CONTENT_LABELS[ct] || ct;
   // поиск по запросу
   let res;
   try {
-    res = await core.mods.searchFor({ source: spec.source, mcVersion, loaderType, query: spec.query, limit: 5 });
+    res = await core.mods.searchFor({
+      source: spec.source,
+      mcVersion,
+      loaderType: ct === 'mod' ? loaderType : null,
+      query: spec.query,
+      limit: 5,
+      contentType: ct,
+    });
   } catch (e) {
-    throw new Error(`поиск «${spec.query}» (${spec.source}): ${e.message}`);
+    throw new Error(`поиск ${ctLabel} «${spec.query}» (${spec.source}): ${e.message}`);
   }
   if (res.needKey) {
-    throw new Error('для CurseForge нужен API-ключ (укажите его в настройках лаунчера)');
+    throw new Error(`для CurseForge нужен API-ключ (укажите его в настройках лаунчера) — поиск ${ctLabel}`);
+  }
+  if (res.unsupported) {
+    throw new Error(res.note || `источник ${spec.source} не поддерживает ${ctLabel}`);
   }
   if (!res.items || res.items.length === 0) {
-    throw new Error(`ничего не найдено по запросу «${spec.query}» для Minecraft ${mcVersion} (${loaderType})`);
+    throw new Error(`ничего не найдено по запросу «${spec.query}» (${ctLabel}) для Minecraft ${mcVersion}`);
   }
   const top = res.items[0];
-  report({ detail: `Найден мод: ${top.title} (${top.id})` });
-  return { source: spec.source, projectId: top.id, title: top.title };
+  report({ detail: `Найдено (${ctLabel}): ${top.title} (${top.id})` });
+  return { source: spec.source, projectId: top.id, title: top.title, contentType: ct };
 }
 
 async function doAssembleModpack({ name, mcVersion, loaderType = 'fabric', loaderVersion = '', mods = [] }, report, job) {
-  if (!mods.length && loaderType === 'vanilla') {
-    // просто ванильная версия — тоже допустимо
-  }
-  if (mods.length && !MODDED_LOADERS.includes(loaderType)) {
-    throw new Error('Моды можно установить только на версию с загрузчиком fabric, quilt, forge или neoforge.');
+  const specs = mods.map((raw) => normalizeModSpec(raw));
+  const hasMods = specs.some((s) => s && s.contentType === 'mod');
+  if (hasMods && !MODDED_LOADERS.includes(loaderType)) {
+    throw new Error(
+      'Моды можно установить только на версию с загрузчиком fabric, quilt, forge или neoforge. Ресурспаки, шейдеры и карты доступны и для vanilla.'
+    );
   }
   const created = await doCreateVersion({ name, mcVersion, loaderType, loaderVersion }, report);
   const instanceId = created.instance.instanceId;
   const installedAll = [];
   const warnings = [];
-  const notFound = [];
+  const problems = [];
   const requested = mods.length;
 
   for (let i = 0; i < mods.length; i++) {
     const raw = mods[i];
-    const spec = normalizeModSpec(raw);
+    const spec = specs[i];
     const label = spec ? spec.query || spec.projectId : JSON.stringify(raw);
     if (!spec) {
-      notFound.push({ request: raw, reason: 'некорректное описание мода (нужен query или projectId)' });
+      problems.push({ request: raw, reason: 'некорректное описание (нужен query или projectId)' });
       continue;
     }
+    const ctLabel = CONTENT_LABELS[spec.contentType] || spec.contentType;
     report({
       title: `Сборка «${name}»`,
-      detail: `Мод ${i + 1} из ${mods.length}: ${label}`,
+      detail: `${ctLabel}: ${i + 1} из ${mods.length} — ${label}`,
       current: i,
       total: mods.length,
     });
     try {
       const resolved = await resolveModSpec(spec, mcVersion, loaderType, report);
-      report({ detail: `Установка: ${resolved.title || resolved.projectId}…`, current: i, total: mods.length });
+      report({ detail: `Установка (${ctLabel}): ${resolved.title || resolved.projectId}…`, current: i, total: mods.length });
       const res = await core.mods.install({
         instanceId,
         source: resolved.source,
         projectId: resolved.projectId,
+        contentType: resolved.contentType,
         report: (p) => report({ ...p, title: `Сборка «${name}»` }),
       });
       installedAll.push(...res.installed);
       if (res.warnings && res.warnings.length) warnings.push(...res.warnings);
       report({ current: i + 1, total: mods.length });
     } catch (e) {
-      notFound.push({ request: label, source: spec.source, reason: e.message });
+      problems.push({ request: label, source: spec.source, contentType: spec.contentType, reason: e.message });
     }
   }
 
   const inst = core.installer.listInstances().find((i) => i.id === instanceId);
-  const finalMods = core.mods.listInstalled(instanceId);
+  const lists = {};
+  for (const ct of CONTENT_TYPE_IDS) lists[ct] = core.mods.listInstalled(instanceId, ct);
+  const mapList = (arr) => arr.map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled }));
   return {
     instance: inst ? instanceSummary(inst) : created.instance,
     requestedMods: requested,
     modsInstalledThisRun: installedAll,
     warnings,
-    problems: notFound,
-    installedMods: finalMods.map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled })),
-    note: 'Версия и моды уже доступны в лаунчере (список версий обновляется автоматически).',
+    problems,
+    installedMods: mapList(lists.mod),
+    installedContent: {
+      mods: mapList(lists.mod),
+      resourcepacks: mapList(lists.resourcepack),
+      shaders: mapList(lists.shader),
+      worlds: mapList(lists.world),
+    },
+    note: 'Версия и контент уже доступны в лаунчере (список версий и установленных материалов обновляется автоматически).',
   };
 }
 
@@ -375,9 +425,10 @@ const server = new McpServer(
       `MCP-сервер лаунчера For4er Launcher (${dataDir}). Позволяет собирать сборки Minecraft:`,
       '1) list_minecraft_versions — узнать актуальные версии Minecraft;',
       '2) list_loader_versions — проверить доступные загрузчики (fabric/quilt/forge/neoforge) и их версии;',
-      '3) assemble_modpack — создать версию и установить моды по запросам или projectId (рекомендуемый способ собрать сборку);',
-      '4) list_instances / list_installed_mods / remove_mod / toggle_mod — управление версиями и модами;',
-      '5) launch_game / get_game_log / stop_game — запустить и проверить сборку.',
+      '3) search_mods — поиск контента: моды (contentType "mod"), ресурспаки ("resourcepack"), шейдеры ("shader"), карты/миры ("world", только CurseForge); поддерживает фильтры categories (значения — из list_content_categories) и сортировку sort;',
+      '4) assemble_modpack — создать версию и установить контент по запросам или projectId (рекомендуемый способ собрать сборку; ресурспаки/шейдеры/карты можно ставить и на vanilla);',
+      '5) list_instances / list_installed_mods / remove_mod / toggle_mod — управление версиями и контентом (у list_installed_mods/remove_mod/toggle_mod есть contentType: mod, resourcepack, shader, world);',
+      '6) launch_game / get_game_log / stop_game — запустить и проверить сборку.',
       'Долгие операции (assemble_modpack, create_version) возвращают jobId, если не успели завершиться за waitSeconds — опрашивайте get_job.',
       'Для модов с CurseForge нужен API-ключ в настройках лаунчера; Modrinth работает без ключа. Все изменения сразу видны в лаунчере.',
     ].join('\n'),
@@ -491,58 +542,79 @@ server.registerTool(
 server.registerTool(
   'search_mods',
   {
-    title: 'Поиск модов',
+    title: 'Поиск контента (моды, ресурспаки, шейдеры, карты)',
     description:
-      'Ищет моды для конкретной версии Minecraft и загрузчика. Можно указать instanceId (тогда версия и загрузчик берутся из него) или mcVersion + loaderType. По умолчанию источник Modrinth (не требует ключа); CurseForge требует API-ключ в настройках лаунчера.',
+      'Ищет контент для версии Minecraft: моды (contentType="mod", по умолчанию), ресурспаки ("resourcepack"), шейдеры ("shader") или карты/миры ("world", только CurseForge). Можно указать instanceId (версия и загрузчик берутся из него) или mcVersion (+ loaderType для модов). Поддерживает фильтры categories и сортировку sort. Modrinth работает без ключа, CurseForge требует API-ключ в настройках.',
     inputSchema: {
-      query: z.string().optional().describe('Поисковый запрос (название или тема, лучше на английском: "sodium", "jei", "shaders")'),
-      source: z.enum(['modrinth', 'curseforge']).optional().describe('Источник модов, по умолчанию modrinth'),
+      query: z.string().optional().describe('Поисковый запрос (название или тема, лучше на английском: "sodium", "faithful", "complementary")'),
+      source: z.enum(['modrinth', 'curseforge']).optional().describe('Источник, по умолчанию modrinth'),
+      contentType: z.enum(CONTENT_TYPE_IDS).optional().describe('Тип контента: mod (по умолчанию), resourcepack, shader, world (карты — только CurseForge)'),
       instanceId: z.string().optional().describe('id версии из list_instances — взять mcVersion и загрузчик из неё'),
       mcVersion: z.string().optional().describe('Версия Minecraft, если не указан instanceId'),
-      loaderType: z.enum(['fabric', 'quilt', 'forge', 'neoforge']).optional().describe('Загрузчик, если не указан instanceId'),
+      loaderType: z.enum(['fabric', 'quilt', 'forge', 'neoforge']).optional().describe('Загрузчик (нужен для модов, если не указан instanceId)'),
+      categories: z.array(z.string()).optional().describe('Фильтр по категориям: значения из list_content_categories (например ["optimization"]); для CurseForge — один id категории'),
+      sort: z.enum(['relevance', 'downloads', 'updated', 'newest']).optional().describe('Сортировка: relevance (по умолчанию), downloads, newest, updated'),
       limit: z.number().int().min(1).max(50).optional().describe('Сколько результатов вернуть (по умолчанию 10)'),
       offset: z.number().int().min(0).optional().describe('Смещение для пагинации'),
     },
     annotations: { readOnlyHint: true },
   },
-  safe(async ({ query = '', source = 'modrinth', instanceId, mcVersion, loaderType, limit = 10, offset = 0 }) => {
+  safe(async ({ query = '', source = 'modrinth', contentType = 'mod', instanceId, mcVersion, loaderType, categories = [], sort = 'relevance', limit = 10, offset = 0 }) => {
     let res;
     let usedMc = mcVersion;
-    let usedLoader = loaderType;
+    let usedLoader = loaderType || null;
     if (instanceId) {
       const inst = requireInstance(instanceId);
       usedMc = inst.mcVersion;
       usedLoader = inst.loader ? inst.loader.type : 'vanilla';
-      res = await core.mods.search({ instanceId, source, query, offset, limit });
+      res = await core.mods.search({ instanceId, source, query, offset, limit, contentType, categories, sort });
     } else {
-      if (!mcVersion) throw new Error('Укажите instanceId или mcVersion (+ loaderType).');
-      if (!loaderType || !MODDED_LOADERS.includes(loaderType)) {
-        if (loaderType === 'vanilla') throw new Error('На ванильную версию моды не ставятся — выберите fabric, quilt, forge или neoforge.');
-        throw new Error('Укажите loaderType: fabric, quilt, forge или neoforge.');
+      if (!mcVersion) throw new Error('Укажите instanceId или mcVersion.');
+      if (contentType === 'mod') {
+        if (!loaderType || !MODDED_LOADERS.includes(loaderType)) {
+          if (loaderType === 'vanilla') throw new Error('На ванильную версию моды не ставятся — выберите fabric, quilt, forge или neoforge (или contentType resourcepack/shader).');
+          throw new Error('Для поиска модов укажите loaderType: fabric, quilt, forge или neoforge.');
+        }
       }
-      res = await core.mods.searchFor({ source, mcVersion, loaderType, query, offset, limit });
+      res = await core.mods.searchFor({ source, mcVersion, loaderType: contentType === 'mod' ? loaderType : null, query, offset, limit, contentType, categories, sort });
+    }
+    if (res.unsupported) {
+      return {
+        source,
+        contentType,
+        mcVersion: usedMc,
+        unsupported: true,
+        total: 0,
+        items: [],
+        note: res.note || 'Этот источник не поддерживает данный тип контента.',
+      };
     }
     if (res.needKey) {
       return {
         source,
+        contentType,
         mcVersion: usedMc,
         loaderType: usedLoader,
         needKey: true,
         total: 0,
         items: [],
-        note: 'Для CurseForge нужен бесплатный API-ключ: его можно получить на console.curseforge.com и вставить в настройках лаунчера (settings.curseforgeApiKey в config.json). Modrinth работает без ключа.',
+        note: 'Для CurseForge нужен бесплатный API-ключ: его можно получить на console.curseforge.com и вставить в настройках лаунчера (settings.curseforgeApiKey в config.json). Modrinth работает без ключа (кроме карт/миров — они есть только на CurseForge).',
       };
     }
     return {
       source,
+      contentType,
       mcVersion: usedMc,
       loaderType: usedLoader,
+      categories,
+      sort,
       total: res.total,
       count: res.items.length,
       offset: res.offset,
       items: res.items.map((it) => ({
         projectId: it.id,
         source: it.source,
+        contentType: it.contentType || contentType,
         title: it.title,
         author: it.author,
         description: it.description,
@@ -556,26 +628,46 @@ server.registerTool(
 );
 
 server.registerTool(
-  'install_mod',
+  'list_content_categories',
   {
-    title: 'Установить мод',
-    description:
-      'Скачивает и устанавливает мод (последнюю совместимую с версией и загрузчиком инстанса версию) вместе с обязательными зависимостями в папку mods указанной версии. projectId берите из search_mods.',
+    title: 'Категории для фильтров',
+    description: 'Возвращает доступные категории для фильтрации поиска (параметры categories в search_mods / assemble_modpack). Для Modrinth — сгруппированные теги, для CurseForge — плоский список id/названий (нужен API-ключ).',
     inputSchema: {
-      instanceId: z.string().min(1).describe('id версии из list_instances'),
-      projectId: z.union([z.string().min(1), z.number()]).describe('projectId мода из search_mods'),
+      contentType: z.enum(CONTENT_TYPE_IDS).optional().describe('Тип контента: mod (по умолчанию), resourcepack, shader, world'),
       source: z.enum(['modrinth', 'curseforge']).optional().describe('Источник, по умолчанию modrinth'),
     },
+    annotations: { readOnlyHint: true },
   },
-  safe(async ({ instanceId, projectId, source = 'modrinth' }) => {
-    const inst = requireInstance(instanceId);
-    if (!inst.loader) throw new Error('Это ванильная версия — моды можно ставить только на Fabric, Quilt, Forge или NeoForge.');
-    const res = await core.mods.install({ instanceId, source, projectId });
+  safe(async ({ contentType = 'mod', source = 'modrinth' }) => {
+    return await core.mods.categories({ source, contentType });
+  })
+);
+
+server.registerTool(
+  'install_mod',
+  {
+    title: 'Установить контент',
+    description:
+      'Скачивает и устанавливает проект в указанную версию: мод (contentType="mod", по умолчанию; ставится в mods/ с зависимостями, нужна версия с загрузчиком), ресурспак ("resourcepack" → resourcepacks/), шейдер ("shader" → shaderpacks/) или карту/мир ("world" → распаковывается в saves/, только CurseForge). projectId берите из search_mods.',
+    inputSchema: {
+      instanceId: z.string().min(1).describe('id версии из list_instances'),
+      projectId: z.union([z.string().min(1), z.number()]).describe('projectId из search_mods'),
+      source: z.enum(['modrinth', 'curseforge']).optional().describe('Источник, по умолчанию modrinth'),
+      contentType: z.enum(CONTENT_TYPE_IDS).optional().describe('Тип контента: mod (по умолчанию), resourcepack, shader, world'),
+    },
+  },
+  safe(async ({ instanceId, projectId, source = 'modrinth', contentType = 'mod' }) => {
+    requireInstance(instanceId);
+    const res = await core.mods.install({ instanceId, source, projectId, contentType });
+    const list = core.mods.listInstalled(instanceId, contentType);
+    const items = list.map((m) => ({ fileName: m.fileName, name: m.displayName, sizeBytes: m.size, disabled: m.disabled, kind: m.kind || 'file' }));
     return {
       instanceId,
+      contentType,
       installedThisRun: res.installed,
       warnings: res.warnings,
-      installedMods: core.mods.listInstalled(instanceId).map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled })),
+      installed: items,
+      installedMods: contentType === 'mod' ? items : undefined,
     };
   })
 );
@@ -583,52 +675,58 @@ server.registerTool(
 server.registerTool(
   'install_mods',
   {
-    title: 'Установить несколько модов',
-    description: 'Последовательно устанавливает список модов в версию. Каждый элемент — {source?, projectId} или {source?, query} (первый результат поиска). Ошибки по отдельным модам не прерывают остальные.',
+    title: 'Установить несколько проектов',
+    description:
+      'Последовательно устанавливает список контента в версию. Каждый элемент — {source?, contentType?, projectId} или {source?, contentType?, query} (берётся первый результат поиска). contentType: mod (по умолчанию), resourcepack, shader, world. Ошибки по отдельным элементам не прерывают остальные.',
     inputSchema: {
       instanceId: z.string().min(1).describe('id версии из list_instances'),
       mods: z
         .array(
           z.object({
             source: z.enum(['modrinth', 'curseforge']).optional(),
+            contentType: z.enum(CONTENT_TYPE_IDS).optional().describe('Тип: mod (по умолчанию), resourcepack, shader, world'),
             projectId: z.union([z.string(), z.number()]).optional(),
             query: z.string().optional(),
           })
         )
         .min(1)
-        .describe('Список модов: {projectId} или {query}'),
+        .describe('Список: {projectId} или {query}, при необходимости с contentType/source'),
     },
   },
   safe(async ({ instanceId, mods }) => {
     const inst = requireInstance(instanceId);
-    if (!inst.loader) throw new Error('Это ванильная версия — моды можно ставить только на загрузчик.');
-    const loaderType = inst.loader.type;
+    const loaderType = inst.loader ? inst.loader.type : null;
     const installed = [];
     const problems = [];
     const warnings = [];
     for (let i = 0; i < mods.length; i++) {
       const m = mods[i];
       const source = m.source === 'curseforge' ? 'curseforge' : 'modrinth';
+      const ct = CONTENT_TYPE_IDS.includes(m.contentType) ? m.contentType : 'mod';
       try {
         let projectId = m.projectId;
         if (projectId === undefined || projectId === null) {
           if (!m.query) throw new Error('нужен projectId или query');
-          const found = await resolveModSpec({ source, query: m.query }, inst.mcVersion, loaderType, () => {});
+          const found = await resolveModSpec({ source, query: m.query, contentType: ct }, inst.mcVersion, loaderType, () => {});
           projectId = found.projectId;
         }
-        const res = await core.mods.install({ instanceId, source, projectId });
+        const res = await core.mods.install({ instanceId, source, projectId, contentType: ct });
         installed.push(...res.installed);
         if (res.warnings) warnings.push(...res.warnings);
       } catch (e) {
         problems.push({ request: m, reason: e.message });
       }
     }
+    const mapList = (arr) => arr.map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled, kind: m.kind || 'file' }));
+    const lists = {};
+    for (const ct of CONTENT_TYPE_IDS) lists[ct] = mapList(core.mods.listInstalled(instanceId, ct));
     return {
       instanceId,
       installedThisRun: installed,
       warnings,
       problems,
-      installedMods: core.mods.listInstalled(instanceId).map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled })),
+      installedContent: { mods: lists.mod, resourcepacks: lists.resourcepack, shaders: lists.shader, worlds: lists.world },
+      installedMods: lists.mod,
     };
   })
 );
@@ -636,9 +734,9 @@ server.registerTool(
 server.registerTool(
   'assemble_modpack',
   {
-    title: 'Собрать сборку (версия + моды)',
+    title: 'Собрать сборку (версия + контент)',
     description:
-      'Главный инструмент для сборки модпака: создаёт новую версию (выбирает рекомендованный загрузчик, если loaderVersion не указан), затем ищет и устанавливает перечисленные моды с зависимостями. mods — массив {query, source?} (например {"query":"sodium"}) или {projectId, source?}. Для ванильной сборки передайте loaderType:"vanilla" и mods:[]. Долгая операция: если не успела за waitSeconds, вернётся jobId — опрашивайте get_job.',
+      'Главный инструмент для сборки сборки: создаёт новую версию (выбирает рекомендованный загрузчик, если loaderVersion не указан), затем ищет и устанавливает перечисленный контент: моды (contentType "mod" по умолчанию, с зависимостями), ресурспаки ("resourcepack"), шейдеры ("shader") и карты/миры ("world", только source:"curseforge"). Элементы mods — {query, source?, contentType?} (например {"query":"sodium"} или {"query":"faithful","contentType":"resourcepack"}) или {projectId, source?, contentType?}. Ресурспаки/шейдеры/карты можно ставить и на ванильную версию (loaderType:"vanilla", без модов). Долгая операция: если не успела за waitSeconds, вернётся jobId — опрашивайте get_job.',
     inputSchema: {
       name: z.string().min(1).max(48).describe('Название новой версии в лаунчере, например "Fabric 1.21.4 — Optimized"'),
       mcVersion: z.string().min(1).describe('Версия Minecraft, например "1.21.4"'),
@@ -648,12 +746,13 @@ server.registerTool(
         .array(
           z.object({
             source: z.enum(['modrinth', 'curseforge']).optional().describe('Источник, по умолчанию modrinth'),
+            contentType: z.enum(CONTENT_TYPE_IDS).optional().describe('Тип контента: mod (по умолчанию), resourcepack, shader, world (карты — только CurseForge)'),
             query: z.string().optional().describe('Поисковый запрос, берётся первый результат'),
             projectId: z.union([z.string(), z.number()]).optional().describe('Точный projectId из search_mods'),
           })
         )
         .optional()
-        .describe('Список модов для установки; можно пустой для чистой версии'),
+        .describe('Список контента для установки; можно пустой для чистой версии'),
       waitSeconds: z.number().min(0).max(50).optional().describe('Сколько секунд ждать завершения до возврата jobId (по умолчанию 25)'),
     },
   },
@@ -711,19 +810,34 @@ server.registerTool(
 server.registerTool(
   'list_installed_mods',
   {
-    title: 'Установленные моды версии',
-    description: 'Список файлов модов в папке mods указанной версии (включая выключенные).',
-    inputSchema: { instanceId: z.string().min(1).describe('id версии из list_instances') },
+    title: 'Установленный контент версии',
+    description:
+      'Список установленного контента в версии: моды (contentType="mod", по умолчанию), ресурспаки ("resourcepack"), шейдеры ("shader") или миры/карты ("world"; перечисляет все папки в saves).',
+    inputSchema: {
+      instanceId: z.string().min(1).describe('id версии из list_instances'),
+      contentType: z.enum(CONTENT_TYPE_IDS).optional().describe('Тип контента: mod (по умолчанию), resourcepack, shader, world'),
+    },
     annotations: { readOnlyHint: true },
   },
-  safe(async ({ instanceId }) => {
+  safe(async ({ instanceId, contentType = 'mod' }) => {
     requireInstance(instanceId);
-    const mods = core.mods.listInstalled(instanceId);
+    const ct = CONTENT_TYPE_IDS.includes(contentType) ? contentType : 'mod';
+    const mods = core.mods.listInstalled(instanceId, ct);
+    const info = CONTENT_TYPES[ct];
     return {
       instanceId,
+      contentType: ct,
       count: mods.length,
-      modsDir: core.paths.instanceModsDir(instanceId),
-      mods: mods.map((m) => ({ fileName: m.fileName, name: m.displayName, sizeBytes: m.size, disabled: m.disabled })),
+      dir: path.join(core.paths.instanceDir(instanceId), info.dirName),
+      modsDir: ct === 'mod' ? core.paths.instanceModsDir(instanceId) : undefined,
+      mods: mods.map((m) => ({
+        fileName: m.fileName,
+        name: m.displayName,
+        sizeBytes: m.size,
+        disabled: m.disabled,
+        kind: m.kind || 'file',
+        toggleable: m.toggleable !== false,
+      })),
     };
   })
 );
@@ -731,35 +845,48 @@ server.registerTool(
 server.registerTool(
   'remove_mod',
   {
-    title: 'Удалить мод',
-    description: 'Удаляет файл мода из папки mods версии. fileName — из list_installed_mods / list_instances.',
+    title: 'Удалить контент',
+    description: 'Удаляет файл мода/ресурспака/шейдера или папку мира (contentType="world") из версии. fileName — из list_installed_mods / list_instances.',
     inputSchema: {
       instanceId: z.string().min(1).describe('id версии'),
-      fileName: z.string().min(1).describe('Имя файла мода, например sodium-fabric-0.6.13+mc1.21.4.jar'),
+      fileName: z.string().min(1).describe('Имя файла (например sodium-fabric-0.6.13+mc1.21.4.jar) или папки мира (например My World)'),
+      contentType: z.enum(CONTENT_TYPE_IDS).optional().describe('Тип контента: mod (по умолчанию), resourcepack, shader, world'),
     },
     annotations: { destructiveHint: true },
   },
-  safe(async ({ instanceId, fileName }) => {
+  safe(async ({ instanceId, fileName, contentType = 'mod' }) => {
     requireInstance(instanceId);
-    const list = core.mods.removeMod(instanceId, fileName);
-    return { instanceId, removed: fileName, mods: list.map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled })) };
+    const ct = CONTENT_TYPE_IDS.includes(contentType) ? contentType : 'mod';
+    const list = core.mods.removeMod(instanceId, fileName, ct);
+    return {
+      instanceId,
+      contentType: ct,
+      removed: fileName,
+      mods: list.map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled, kind: m.kind || 'file' })),
+    };
   })
 );
 
 server.registerTool(
   'toggle_mod',
   {
-    title: 'Включить/выключить мод',
-    description: 'Переключает мод: переименовывает файл в .disabled (выключить) или обратно (включить).',
+    title: 'Включить/выключить контент',
+    description: 'Переключает мод, ресурспак или шейдер: переименовывает файл в .disabled (выключить) или обратно (включить). Карты/миры не переключаются.',
     inputSchema: {
       instanceId: z.string().min(1).describe('id версии'),
-      fileName: z.string().min(1).describe('Текущее имя файла мода (можно с .disabled)'),
+      fileName: z.string().min(1).describe('Текущее имя файла (можно с .disabled)'),
+      contentType: z.enum(CONTENT_TYPE_IDS).optional().describe('Тип контента: mod (по умолчанию), resourcepack, shader, world'),
     },
   },
-  safe(async ({ instanceId, fileName }) => {
+  safe(async ({ instanceId, fileName, contentType = 'mod' }) => {
     requireInstance(instanceId);
-    const list = core.mods.toggleMod(instanceId, fileName);
-    return { instanceId, mods: list.map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled })) };
+    const ct = CONTENT_TYPE_IDS.includes(contentType) ? contentType : 'mod';
+    const list = core.mods.toggleMod(instanceId, fileName, ct);
+    return {
+      instanceId,
+      contentType: ct,
+      mods: list.map((m) => ({ fileName: m.fileName, name: m.displayName, disabled: m.disabled, kind: m.kind || 'file' })),
+    };
   })
 );
 

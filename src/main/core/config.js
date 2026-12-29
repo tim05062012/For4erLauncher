@@ -18,6 +18,9 @@ function defaults() {
       showConsole: false,
       autoUpdate: true,
       minecraftDir: '',
+      themeAccent: '',
+      themeAccent2: '',
+      themeBg: '',
     },
   };
 }
@@ -73,6 +76,12 @@ class ConfigStore {
       if (patch.showConsole !== undefined) s.showConsole = Boolean(patch.showConsole);
       if (patch.autoUpdate !== undefined) s.autoUpdate = Boolean(patch.autoUpdate);
       if (patch.minecraftDir !== undefined) s.minecraftDir = String(patch.minecraftDir || '').trim();
+      for (const key of ['themeAccent', 'themeAccent2', 'themeBg']) {
+        if (patch[key] !== undefined) {
+          const v = String(patch[key] || '').trim();
+          s[key] = /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : '';
+        }
+      }
     }
     this.save();
     return s;

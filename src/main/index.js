@@ -7,15 +7,22 @@ const { createCore } = require('./core');
 const { registerIpc } = require('./ipc');
 const { UpdateService } = require('./core/updater');
 
+const APP_NAME = 'For4er Launcher';
+app.setName(APP_NAME);
+if (process.platform === 'win32') app.setAppUserModelId('com.for4er.launcher');
+
+// Отдельная папка userData для тестовых/параллельных запусков (чтобы не конфликтовать с запущенным лаунчером)
+if (process.env.FOR4ER_USER_DATA) {
+  try {
+    app.setPath('userData', path.resolve(process.env.FOR4ER_USER_DATA));
+  } catch {}
+}
+
 // Единый экземпляр приложения
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 }
-
-const APP_NAME = 'For4er Launcher';
-app.setName(APP_NAME);
-if (process.platform === 'win32') app.setAppUserModelId('com.for4er.launcher');
 
 let mainWindow = null;
 let core = null;

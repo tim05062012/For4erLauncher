@@ -29,6 +29,7 @@ import { ConsolePanel } from './components/ConsolePanel';
 import { Toasts } from './components/Toasts';
 import { UpdateBanner } from './components/UpdateBanner';
 import { Spinner } from './components/ui';
+import { applyTheme, themeFromSettings, type ThemeColors } from './theme';
 
 const EMPTY_TASK: TaskState = {
   taskId: null,
@@ -50,6 +51,9 @@ const DEFAULT_SETTINGS: Settings = {
   showConsole: false,
   autoUpdate: true,
   minecraftDir: '',
+  themeAccent: '',
+  themeAccent2: '',
+  themeBg: '',
 };
 
 type ModalState =
@@ -83,6 +87,12 @@ export default function App() {
   const [updateDismissed, setUpdateDismissed] = useState<string | null>(null);
   const [instancesTick, setInstancesTick] = useState(0);
   const [pathsInfo, setPathsInfo] = useState<PathsInfo | null>(null);
+  const [themePreview, setThemePreview] = useState<ThemeColors | null>(null);
+
+  // кастомизация цветов: применяем сохранённую тему или предпросмотр из настроек
+  useEffect(() => {
+    applyTheme(themePreview || themeFromSettings(settings));
+  }, [themePreview, settings.themeAccent, settings.themeAccent2, settings.themeBg]);
 
   const taskIdRef = useRef<string | null>(null);
   const toastSeq = useRef(0);
@@ -423,6 +433,7 @@ export default function App() {
   const saveSettings = async (patch: Partial<Settings> & { migrate?: boolean }) => {
     const res = await call<Snapshot & { migration?: MigrationInfo | null }>('updateSettings', patch);
     applySnapshot(res);
+    setThemePreview(null);
     setModal(null);
     const mig = res.migration;
     if (mig && mig.warnings && mig.warnings.length) {
@@ -620,7 +631,11 @@ export default function App() {
           paths={pathsInfo}
           task={task}
           update={update}
-          onClose={() => setModal(null)}
+          onClose={() => {
+            setThemePreview(null);
+            setModal(null);
+          }}
+          onThemePreview={(theme) => setThemePreview(theme)}
           onSave={saveSettings}
           onCheckUpdates={checkUpdatesNow}
           onInstallUpdate={installUpdate}

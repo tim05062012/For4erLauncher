@@ -348,32 +348,45 @@ function registerIpc({ core, getWindow, updater = null }) {
     return await core.mods.search(opts || {});
   });
 
-  handle('mods:installed', (instanceId) => core.mods.listInstalled(String(instanceId || '')));
+  handle('mods:categories', async (opts) => {
+    return await core.mods.categories({
+      source: String((opts && opts.source) || 'modrinth'),
+      contentType: String((opts && opts.contentType) || 'mod'),
+    });
+  });
 
-  handle('mods:install', async ({ instanceId, source, projectId } = {}) => {
-    return await runTask({ channel: 'mod', title: 'Установка мода' }, async (report) => {
+  handle('mods:installed', (instanceId, contentType = 'mod') =>
+    core.mods.listInstalled(String(instanceId || ''), String(contentType || 'mod'))
+  );
+
+  handle('mods:install', async ({ instanceId, source, projectId, contentType = 'mod' } = {}) => {
+    const ct = String(contentType || 'mod');
+    return await runTask({ channel: 'mod', title: 'Установка контента' }, async (report) => {
       const res = await core.mods.install({
         instanceId: String(instanceId || ''),
         source: String(source || ''),
         projectId,
+        contentType: ct,
         report,
       });
-      return { ...res, list: core.mods.listInstalled(String(instanceId || '')) };
+      return { ...res, list: core.mods.listInstalled(String(instanceId || ''), ct) };
     });
   });
 
-  handle('mods:remove', ({ instanceId, fileName } = {}) => {
-    const list = core.mods.removeMod(String(instanceId || ''), String(fileName || ''));
+  handle('mods:remove', ({ instanceId, fileName, contentType = 'mod' } = {}) => {
+    const ct = String(contentType || 'mod');
+    const list = core.mods.removeMod(String(instanceId || ''), String(fileName || ''), ct);
     return { list };
   });
 
-  handle('mods:toggle', ({ instanceId, fileName } = {}) => {
-    const list = core.mods.toggleMod(String(instanceId || ''), String(fileName || ''));
+  handle('mods:toggle', ({ instanceId, fileName, contentType = 'mod' } = {}) => {
+    const ct = String(contentType || 'mod');
+    const list = core.mods.toggleMod(String(instanceId || ''), String(fileName || ''), ct);
     return { list };
   });
 
-  handle('mods:openFolder', async (instanceId) => {
-    const dir = core.mods.openModsDir(String(instanceId || ''));
+  handle('mods:openFolder', async (instanceId, contentType = 'mod') => {
+    const dir = core.mods.openContentDir(String(instanceId || ''), String(contentType || 'mod'));
     const err = await shell.openPath(dir);
     if (err) throw new Error(err);
     return true;

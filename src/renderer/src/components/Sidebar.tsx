@@ -147,7 +147,7 @@ export function Sidebar({
           onClick={onOpenMods}
         >
           <Download size={17} strokeWidth={2.4} />
-          Скачать моды
+          Моды и контент
         </button>
       </div>
 

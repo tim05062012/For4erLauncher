@@ -7,7 +7,9 @@ import {
   FolderOpen,
   HardDrive,
   KeyRound,
+  Palette,
   RefreshCw,
+  RotateCcw,
   Save,
   Settings as SettingsIcon,
   SlidersHorizontal,
@@ -17,6 +19,15 @@ import type { AppInfo, PathsInfo, Settings, TaskState, UpdateState } from '../ty
 import { call, errMessage } from '../api';
 import { formatBytes, formatGb } from '../format';
 import { Modal, Notice, ProgressBar, Spinner } from './ui';
+import {
+  DEFAULT_THEME,
+  THEME_PRESETS,
+  computeTheme,
+  isPresetActive,
+  normalizeHex,
+  themeFromSettings,
+  type ThemeColors,
+} from '../theme';
 
 interface Props {
   settings: Settings;
@@ -26,6 +37,7 @@ interface Props {
   update: UpdateState | null;
   onClose: () => void;
   onSave: (patch: Partial<Settings> & { migrate?: boolean }) => Promise<void>;
+  onThemePreview: (theme: ThemeColors) => void;
   onOpenExternal: (url: string) => void;
   onOpenFolder: () => void;
   onCheckUpdates: () => Promise<UpdateState | null>;
@@ -51,6 +63,7 @@ export function SettingsModal({
   update,
   onClose,
   onSave,
+  onThemePreview,
   onOpenExternal,
   onOpenFolder,
   onCheckUpdates,
@@ -72,6 +85,22 @@ export function SettingsModal({
   const [migrateFiles, setMigrateFiles] = useState(true);
   const [browsingMc, setBrowsingMc] = useState(false);
   const [mcError, setMcError] = useState('');
+  const initialTheme = themeFromSettings(settings);
+  const [themeAccent, setThemeAccent] = useState(() => normalizeHex(settings.themeAccent) || initialTheme.accent);
+  const [themeAccent2, setThemeAccent2] = useState(() => normalizeHex(settings.themeAccent2) || initialTheme.accent2);
+  const [themeBg, setThemeBg] = useState(() => normalizeHex(settings.themeBg) || DEFAULT_THEME.bg);
+  const currentTheme = computeTheme({ accent: themeAccent, accent2: themeAccent2, bg: themeBg });
+  const activePreset = THEME_PRESETS.find((p) => isPresetActive(p, currentTheme)) || null;
+
+  const previewTheme = (next: Partial<ThemeColors>) => {
+    const n = { accent: next.accent ?? themeAccent, accent2: next.accent2 ?? themeAccent2, bg: next.bg ?? themeBg };
+    setThemeAccent(n.accent);
+    setThemeAccent2(n.accent2);
+    setThemeBg(n.bg);
+    onThemePreview(n);
+  };
+
+  const resetThemeColors = () => previewTheme({ ...DEFAULT_THEME });
 
   const updateBusy = Boolean(update && BUSY_UPDATE.includes(update.status));
   const isAvailable = Boolean(update && update.available && (update.status === 'available' || update.status === 'error'));
@@ -105,6 +134,9 @@ export function SettingsModal({
         msaClientId: clientId.trim(),
         autoUpdate,
         minecraftDir: mcDir.trim(),
+        themeAccent,
+        themeAccent2,
+        themeBg,
       };
       if (mcDirChanged) patch.migrate = migrateFiles;
       await onSave(patch);
@@ -402,6 +434,90 @@ export function SettingsModal({
               <ProgressBar task={task} thin />
             </div>
           )}
+        </section>
+
+        <section className="settings-section settings-section--theme">
+          <div className="settings-section-head">
+            <Palette size={16} />
+            <span>Цвета интерфейса</span>
+            <div className="spacer" />
+            <button
+              type="button"
+              className="link-btn link-btn--xs"
+              onClick={resetThemeColors}
+              title="Вернуть стандартные цвета"
+            >
+              <RotateCcw size={12} /> Сбросить
+            </button>
+          </div>
+          <div className="theme-palettes">
+            {THEME_PRESETS.map((p) => {
+              const active = isPresetActive(p, currentTheme);
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`theme-palette ${active ? 'is-active' : ''}`}
+                  title={p.label}
+                  aria-label={`Палитра: ${p.label}`}
+                  aria-pressed={active}
+                  onClick={() => previewTheme({ accent: p.accent, accent2: p.accent2, bg: p.bg })}
+                >
+                  <span
+                    className="theme-palette-swatch"
+                    style={{ background: `linear-gradient(135deg, ${p.accent} 0%, ${p.accent2} 100%)` }}
+                  />
+                  <span className="theme-palette-name">{p.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="theme-pickers">
+            <label className="theme-picker">
+              <span className="theme-picker-label">Основной акцент</span>
+              <span className="theme-picker-control">
+                <input
+                  type="color"
+                  className="color-input"
+                  aria-label="Основной акцент"
+                  value={themeAccent}
+                  onChange={(e) => previewTheme({ accent: e.target.value })}
+                />
+                <code>{themeAccent}</code>
+              </span>
+            </label>
+            <label className="theme-picker">
+              <span className="theme-picker-label">Дополнительный акцент</span>
+              <span className="theme-picker-control">
+                <input
+                  type="color"
+                  className="color-input"
+                  aria-label="Дополнительный акцент"
+                  value={themeAccent2}
+                  onChange={(e) => previewTheme({ accent2: e.target.value })}
+                />
+                <code>{themeAccent2}</code>
+              </span>
+            </label>
+            <label className="theme-picker">
+              <span className="theme-picker-label">Фон</span>
+              <span className="theme-picker-control">
+                <input
+                  type="color"
+                  className="color-input"
+                  aria-label="Цвет фона"
+                  value={themeBg}
+                  onChange={(e) => previewTheme({ bg: e.target.value })}
+                />
+                <code>{themeBg}</code>
+              </span>
+            </label>
+          </div>
+          <div className="field-hint">
+            Цвета применяются сразу — это предпросмотр. Нажмите «Сохранить», чтобы закрепить их, или «Отмена» — чтобы
+            вернуть прежние. Фон автоматически приглушается до тёмного, чтобы интерфейс оставался читаемым. Сейчас:{' '}
+            {activePreset ? `палитра «${activePreset.label}»` : 'своя палитра'}.
+          </div>
         </section>
 
         <section className="settings-section">

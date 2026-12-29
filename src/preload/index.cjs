@@ -43,6 +43,7 @@ const CALLS = {
   getGameState: 'game:state',
 
   searchMods: 'mods:search',
+  getContentCategories: 'mods:categories',
   listInstalledMods: 'mods:installed',
   installMod: 'mods:install',
   removeMod: 'mods:remove',
